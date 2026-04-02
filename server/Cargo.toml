@@ -1,0 +1,12 @@
+[package]
+name = "image-matting-server"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+base64 = "0.22"
+tempfile = "3"
+thiserror = "1"
+dotenv = "0.15.0"
