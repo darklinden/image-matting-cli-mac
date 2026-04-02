@@ -7,30 +7,37 @@ use axum::{
     routing::post,
     Router,
 };
+use clap::Parser;
 use std::io::Write;
 
 use matting::perform_matting;
+
+#[derive(Parser)]
+#[command(about = "Image matting server")]
+struct Cli {
+    /// Host address to listen on
+    #[arg(short = 'H', long, default_value = "127.0.0.1")]
+    host: String,
+
+    /// Port to listen on
+    #[arg(short, long, default_value = "8080")]
+    port: u16,
+}
 
 #[tokio::main]
 async fn main() {
     dotenv::dotenv().ok();
 
-    // use -p args to specify the port if needed, e.g. `cargo run -- -p 8080`
-    let port = std::env::args()
-        .skip_while(|arg| arg != "-p")
-        .nth(1)
-        .unwrap_or_else(|| "8080".to_string());
+    let cli = Cli::parse();
 
     let app = Router::new().route("/", post(handle_matting));
 
-    let listener = tokio::net::TcpListener::bind(format!("127.0.0.1:{}", port))
+    let bind_addr = format!("{}:{}", cli.host, cli.port);
+    let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await
-        .expect(&format!("failed to bind to 127.0.0.1:{}", port));
+        .unwrap_or_else(|_| panic!("failed to bind to {}", bind_addr));
 
-    eprintln!(
-        "image-matting-server listening on http://127.0.0.1:{}",
-        port
-    );
+    eprintln!("image-matting-server listening on http://{}", bind_addr);
 
     axum::serve(listener, app).await.expect("server error");
 }

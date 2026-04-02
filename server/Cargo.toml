@@ -10,3 +10,4 @@ base64 = "0.22"
 tempfile = "3"
 thiserror = "1"
 dotenv = "0.15.0"
+clap = { version = "4", features = ["derive"] }
