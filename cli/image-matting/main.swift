@@ -13,8 +13,11 @@ import CoreGraphics
 let arguments = CommandLine.arguments
 
 if arguments.count < 2 || arguments[1] == "--help" || arguments[1] == "-h" {
-    print("Usage: image-matting <input_image_path> <output_image_path>")
-    print("Example: image-matting /path/to/input.jpg /path/to/output.png")
+    print("Usage: image-matting <input_path> [output_path]")
+    print("  input_path  – image file or folder containing images")
+    print("  output_path – output file (single image) or output folder (batch); optional")
+    print("Example (single): image-matting /path/to/input.jpg /path/to/output.png")
+    print("Example (folder): image-matting /path/to/inputs/ /path/to/outputs/")
     exit(0)
 }
 
@@ -27,41 +30,80 @@ else {
 let workingDirectory = FileManager.default.currentDirectoryPath
 
 let inputPath = arguments[1]
-
 var outputPath: String?
 if arguments.count > 2 {
     outputPath = arguments[2]
 }
 
-let result = mattingProcessImage(
-    inputPath: inputPath,
-    outputPath: outputPath
-)
-switch result {
-case -1:
-    print("Error: Could not load input image at path: \(inputPath)")
-    break
-case -2:
-    print("Error: Vision request failed for image: \(inputPath)")
-    break
-case -3:
-    print("Error: No foreground instance found in image: \(inputPath)")
-    break
-case -4:
-    print("Error: Mask generation failed for image: \(inputPath)")
-    break
-case -5:
-    print("Error: Blend filter produced no output for image: \(inputPath)")
-    break
-case -6:
-    print("Error: Failed to write output PNG")
-    break
-case 0:
-    print("Matting succeeded")
-    break
-default:
-    print("Matting failed with unknown error code \(result) for image: \(inputPath)")
-    break
+/// Supported image file extensions for batch folder processing.
+let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "tiff", "tif", "heic", "bmp", "gif", "webp"]
+
+func resolveAbsolutePath(_ path: String) -> String {
+    if path.hasPrefix("/") { return path }
+    return (workingDirectory as NSString).appendingPathComponent(path)
+}
+
+func processResult(_ result: Int32, inputPath: String) {
+    switch result {
+    case -1:
+        print("Error: Could not load input image at path: \(inputPath)")
+    case -2:
+        print("Error: Vision request failed for image: \(inputPath)")
+    case -3:
+        print("Error: No foreground instance found in image: \(inputPath)")
+    case -4:
+        print("Error: Mask generation failed for image: \(inputPath)")
+    case -5:
+        print("Error: Blend filter produced no output for image: \(inputPath)")
+    case -6:
+        print("Error: Failed to write output PNG for image: \(inputPath)")
+    case 0:
+        print("Matting succeeded: \(inputPath)")
+    default:
+        print("Matting failed with unknown error code \(result) for image: \(inputPath)")
+    }
+}
+
+let absInput = resolveAbsolutePath(inputPath)
+var isDir: ObjCBool = false
+let exists = FileManager.default.fileExists(atPath: absInput, isDirectory: &isDir)
+
+guard exists else {
+    print("Error: Input path does not exist: \(absInput)")
+    exit(1)
+}
+
+if isDir.boolValue {
+    // --- Batch folder mode ---
+    let absOutput = outputPath.map { resolveAbsolutePath($0) } ?? absInput
+
+    // Create output directory if needed
+    try? FileManager.default.createDirectory(atPath: absOutput, withIntermediateDirectories: true)
+
+    let contents = (try? FileManager.default.contentsOfDirectory(atPath: absInput)) ?? []
+    let imageFiles = contents.filter { imageExtensions.contains(($0 as NSString).pathExtension.lowercased()) }
+
+    if imageFiles.isEmpty {
+        print("No supported image files found in folder: \(absInput)")
+        exit(1)
+    }
+
+    var successCount = 0
+    var failCount = 0
+    for filename in imageFiles.sorted() {
+        let filePath = (absInput as NSString).appendingPathComponent(filename)
+        let outFilename = (((filename as NSString).deletingPathExtension) + ".matting.png")
+        let outFilePath = (absOutput as NSString).appendingPathComponent(outFilename)
+        let result = mattingProcessImage(inputPath: filePath, outputPath: outFilePath)
+        processResult(result, inputPath: filePath)
+        if result == 0 { successCount += 1 } else { failCount += 1 }
+    }
+    print("Batch complete: \(successCount) succeeded, \(failCount) failed.")
+} else {
+    // --- Single file mode ---
+    let result = mattingProcessImage(inputPath: absInput, outputPath: outputPath.map { resolveAbsolutePath($0) })
+    processResult(result, inputPath: absInput)
+    if result != 0 { exit(result) }
 }
 
 
@@ -106,7 +148,7 @@ public func mattingProcessImage(
     if outputPath != nil {
         if outputPath!.hasPrefix("file://") {
             outputURL = URL(string: outputPath!)
-        } else if arguments[2].hasPrefix("/") {
+        } else if outputPath!.hasPrefix("/") {
             outputURL = URL(fileURLWithPath: outputPath!)
         } else {
             outputURL = URL(fileURLWithPath: workingDirectory).appendingPathComponent(outputPath!)
